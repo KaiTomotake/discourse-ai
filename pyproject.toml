@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools >= 77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "discourse_ai"
+description = "Chat with AI right inside GitHub Discussions."
+version = "0.1.0"
+dependencies = ["requests==2.34.2", "python-dotenv==1.2.4"]
+requires-python = ">=3.14"
+readme = "README.md"
+classifiers = [
+    "Private :: Do Not Upload",
+]
+
+[project.scripts]
+discurse_ai = "discurse_ai.__main__:main"
+
+[[project.authors]]
+name = "Kai Tomotake"
+email = "kaitomotake@mail.rust-lang.jp"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["discourse_ai"]
