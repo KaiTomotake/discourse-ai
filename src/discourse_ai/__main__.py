@@ -7,7 +7,7 @@ import uvicorn
 from . import __version__
 from .config import ConfigError, load_config
 from .envfile import EnvFileError, build_environment
-from .routine_client import RoutineClient
+from .providers import ClaudeProvider, OpenAIProvider
 from .server import create_app
 from .store import DeliveryStore
 from .worker import RelayWorker
@@ -15,7 +15,7 @@ from .worker import RelayWorker
 log = logging.getLogger("discourse_ai")
 
 @click.command(
-    help="Relay GitHub webhooks to the API trigger of a Claude Code scheduled task.",
+    help="Relay GitHub webhooks to an AI provider (Claude routine or OpenAI).",
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 @click.option("--check-config", is_flag=True,
@@ -46,16 +46,27 @@ def main(check_config: bool, env_file: str | None) -> None:
         return
 
     store = DeliveryStore(config.db_path)
-    client = RoutineClient(
-        config.fire_url,
-        config.routine_token,
-        anthropic_version=config.anthropic_version,
-        anthropic_beta=config.anthropic_beta or None,
-        timeout=config.request_timeout,
-    )
+    if config.provider == "openai":
+        provider = OpenAIProvider(
+            config.openai_api_key,
+            model=config.openai_model,
+            api_base=config.openai_api_base,
+            system_prompt=config.openai_system_prompt,
+            timeout=config.request_timeout,
+        )
+        destination = f"openai:{config.openai_model}"
+    else:
+        provider = ClaudeProvider(
+            config.fire_url,
+            config.routine_token,
+            anthropic_version=config.anthropic_version,
+            anthropic_beta=config.anthropic_beta or None,
+            timeout=config.request_timeout,
+        )
+        destination = config.fire_url
     worker = RelayWorker(
         store,
-        client,
+        provider,
         max_attempts=config.max_attempts,
         backoff_base=config.backoff_base,
         backoff_max=config.backoff_max,
@@ -65,8 +76,8 @@ def main(check_config: bool, env_file: str | None) -> None:
     app = create_app(config, store, worker)
 
     scheme = "https" if config.tls_enabled else "http"
-    log.info("Listening on %s://%s:%d%s -> %s",
-             scheme, config.host, config.port, config.webhook_path, config.fire_url)
+    log.info("Listening on %s://%s:%d%s -> %s (provider=%s)",
+             scheme, config.host, config.port, config.webhook_path, destination, config.provider)
     if not config.tls_enabled and config.host not in ("127.0.0.1", "localhost", "::1"):
         log.warning("Serving plain HTTP to other hosts. "
                     "Set TLS_CERT_FILE and TLS_KEY_FILE, or put an HTTPS reverse proxy in front")
@@ -84,7 +95,7 @@ def main(check_config: bool, env_file: str | None) -> None:
             forwarded_allow_ips=config.forwarded_allow_ips,
         )
     finally:
-        client.close()
+        provider.close()
         store.close()
         log.info("Stopped")
 

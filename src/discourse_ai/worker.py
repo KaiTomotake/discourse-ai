@@ -2,9 +2,8 @@ import collections.abc
 import logging
 import threading
 import time
-import typing
 
-from .routine_client import FATAL, OK, UNCERTAIN, FireResult
+from .providers import FATAL, OK, UNCERTAIN, FireResult, Provider
 from .store import Delivery, DeliveryStore
 
 log = logging.getLogger(__name__)
@@ -12,14 +11,12 @@ log = logging.getLogger(__name__)
 IDLE_WAIT = 30.0
 PRUNE_INTERVAL = 3600.0
 
-class Firer(typing.Protocol):
-    def fire(self, text: str) -> FireResult: ...
 
 class RelayWorker:
     def __init__(
         self,
         store: DeliveryStore,
-        client: Firer,
+        client: Provider,
         *,
         max_attempts: int = 8,
         backoff_base: float = 5.0,
