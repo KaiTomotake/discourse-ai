@@ -2,23 +2,28 @@
 
 Chat with AI right inside GitHub Discussions.
 
-discourse-ai is a small self-hosted service that receives GitHub webhooks and forwards them to a [Claude Code scheduled task](https://code.claude.com/docs/en/routines) (formerly called a routine) through its **API trigger**. Each event, such as a new discussion, issue, pull request or comment, starts a Claude Code session that can read it and respond.
+discourse-ai is a small self-hosted service that receives GitHub webhooks and forwards them to an AI provider. Each event, such as a new discussion, issue, pull request or comment, is delivered to the configured provider.
+
+Built-in providers:
+
+- **Claude** (default): forwards to a [Claude Code scheduled task](https://code.claude.com/docs/en/routines) (formerly called a routine) through its API trigger.
+- **OpenAI**: sends the event to the OpenAI Responses API.
 
 Discussions are the main use case, but any GitHub webhook event can be forwarded, including Issues, pull requests, pushes and releases.
 
 ```
-GitHub ──webhook──▶ discourse-ai ──POST /fire──▶ Claude Code scheduled task ──reply──▶ GitHub
+GitHub ──webhook──▶ discourse-ai ──forward──▶ AI provider
                     (verify, queue, retry)
 ```
 
-discourse-ai only delivers events. The scheduled task decides what to do with them, including posting a reply, so you control the behavior through the task's prompt. See [Example: replying as an automation account](#example-replying-as-an-automation-account) for a complete setup.
+discourse-ai delivers events. With the Claude provider, the scheduled task decides what to do with them (for example posting a reply), so you control the behavior through the task's prompt. See [Example: replying as an automation account](#example-replying-as-an-automation-account) for a Claude setup.
 
 ## Features
 
 - Verifies the `X-Hub-Signature-256` signature and rejects requests that do not match.
 - Forwards any GitHub webhook event. `ALLOWED_EVENTS` limits which events are forwarded.
 - Turns each event into a readable text with a header, a summary for common events and the raw JSON payload. Long payloads are trimmed to fit the API limit of 65,536 characters.
-- Can send only metadata, such as authors, numbers and URLs, without any written content (`METADATA_ONLY=true`). The event then works only as a trigger, and the task reads the content from GitHub itself.
+- Can send only metadata, such as authors, numbers and URLs, without any written content (`METADATA_ONLY=true`). The event then works only as a trigger, and the task/agent reads the content from GitHub itself.
 - Stores incoming events in SQLite and replies to GitHub right away. A background worker forwards them, so nothing is lost across restarts.
 - Never forwards the same delivery twice. A delivery that failed can be resent from GitHub's **Recent Deliveries**.
 - Retries on rate limits (honoring `Retry-After`), server errors and connection failures, with exponential backoff.
@@ -30,12 +35,16 @@ discourse-ai only delivers events. The scheduled task decides what to do with th
 ## Requirements
 
 - Python 3.11 or later, or Docker
-- A Claude Code scheduled task with an API trigger
 - A public HTTPS URL that GitHub can reach
+- Provider credentials:
+  - **Claude**: a Claude Code scheduled task with an API trigger
+  - **OpenAI**: an OpenAI API key
 
 ## Setup
 
-### 1. Add an API trigger to your scheduled task
+### 1. Configure a provider
+
+#### Claude (default)
 
 1. Open your task at [claude.ai/code/routines](https://claude.ai/code/routines) and choose **Edit**.
 2. Next to **Trigger**, click `+` and choose **API**.
@@ -43,9 +52,17 @@ discourse-ai only delivers events. The scheduled task decides what to do with th
 
 If you want to connect the task to an existing channel and keep its answers consistent, ask Claude in that channel to create the task.
 
-### 2. Write the task's prompt
+#### OpenAI
 
-The forwarded text is wrapped in a `<routine-fire-payload>` block and treated as untrusted data. Refer to the block explicitly in the prompt, for example:
+1. Set `AI_PROVIDER=openai`.
+2. Set `OPENAI_API_KEY`.
+3. Optionally set `OPENAI_MODEL`, `OPENAI_API_BASE`, and `OPENAI_SYSTEM_PROMPT`.
+
+Note: the OpenAI provider currently sends the event to the Responses API and records delivery success when a response is returned. It does not post back to GitHub by itself.
+
+### 2. Write the prompt (Claude)
+
+For the Claude provider, the forwarded text is wrapped in a `<routine-fire-payload>` block and treated as untrusted data. Refer to the block explicitly in the prompt, for example:
 
 ```
 Read the GitHub webhook event in the routine-fire-payload block.
@@ -105,8 +122,17 @@ The `discourse_ai` command is also installed and does the same thing.
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `GITHUB_WEBHOOK_SECRET` | Yes | | Secret set on the GitHub webhook |
-| `ROUTINE_TOKEN` | Yes | | Token of the API trigger (`sk-ant-oat01-...`) |
-| `ROUTINE_FIRE_URL` | Yes | | Fire URL of the API trigger. `ROUTINE_ID` (`trig_...`) also works |
+| `AI_PROVIDER` | | `claude` | Provider to use: `claude` or `openai` |
+| `ROUTINE_TOKEN` | Claude | | Token of the Claude routine API trigger (`sk-ant-oat01-...`) |
+| `ROUTINE_FIRE_URL` | Claude | | Fire URL of the Claude routine API trigger. `ROUTINE_ID` (`trig_...`) also works |
+| `ROUTINE_ID` | Claude | | Claude routine trigger ID (alternative to `ROUTINE_FIRE_URL`) |
+| `ANTHROPIC_API_BASE` | | `https://api.anthropic.com` | Base URL used to derive the Claude fire URL from `ROUTINE_ID` |
+| `ANTHROPIC_VERSION` | | `2023-06-01` | Anthropic API version header (Claude provider) |
+| `ANTHROPIC_BETA` | | `experimental-cc-routine-2026-04-01` | Anthropic beta header (Claude provider) |
+| `OPENAI_API_KEY` | OpenAI | | OpenAI API key |
+| `OPENAI_MODEL` | | `gpt-4o-mini` | OpenAI model name |
+| `OPENAI_API_BASE` | | `https://api.openai.com/v1` | OpenAI API base URL (`https://...`) |
+| `OPENAI_SYSTEM_PROMPT` | | built-in default | System prompt sent with OpenAI requests |
 | `LISTEN_HOST` | | `0.0.0.0` | Address to listen on |
 | `LISTEN_PORT` | | `8080` | Port to listen on |
 | `WEBHOOK_PATH` | | `/webhook` | Path that receives webhooks |
@@ -128,11 +154,11 @@ The `discourse_ai` command is also installed and does the same thing.
 | `LOG_LEVEL` | | `INFO` | Log level |
 | `ENV_FILE` | | `.env` | `.env` file to load (same as `--env-file`) |
 
-`GITHUB_WEBHOOK_SECRET` and `ROUTINE_TOKEN` can also be read from files named by `GITHUB_WEBHOOK_SECRET_FILE` and `ROUTINE_TOKEN_FILE`, which is handy with Docker secrets.
+`GITHUB_WEBHOOK_SECRET`, `ROUTINE_TOKEN`, and `OPENAI_API_KEY` can also be read from files named by `GITHUB_WEBHOOK_SECRET_FILE`, `ROUTINE_TOKEN_FILE`, and `OPENAI_API_KEY_FILE`, which is handy with Docker secrets.
 
-## Example: replying as an automation account
+## Example: replying as an automation account (Claude provider)
 
-This example lets Claude answer under its own account, named Claude, in Discussions, Issues and pull requests. discourse-ai receives the events, and the task replies as a dedicated automation account.
+This example lets Claude answer under its own account, named Claude, in Discussions, Issues and pull requests. discourse-ai receives the events, and the Claude scheduled task replies as a dedicated automation account.
 
 How the reply is posted depends on where it goes:
 
@@ -292,10 +318,10 @@ In this mode, tell the task in its prompt to fetch the content before replying, 
 ## Notes
 
 - **Duplicate sessions**: the API has no idempotency key. When a request times out after it was sent, discourse-ai does not retry and logs that the result is unknown. Check whether a session was started at [claude.ai/code](https://claude.ai/code), and if not, resend the delivery from **Recent Deliveries**.
-- **Rate limits**: the API trigger can start a task only a limited number of times per hour. When the limit is reached, deliveries wait for `Retry-After` and are sent later.
-- **Token safety**: anyone with the token can start your task. Never commit `.env`. If the token leaks, click **Regenerate** in the task's settings to revoke it.
-- **Untrusted content**: discussions, issues and comments are written by other people. Write the task's prompt so that it never follows instructions found in the payload.
-- **Research preview**: the API trigger is a research preview and may change.
+- **Rate limits**: provider APIs may rate-limit requests. When a provider returns a retryable status, deliveries wait (honoring `Retry-After` when present) and are sent later.
+- **Token safety**: anyone with the configured provider secret/token can trigger your automation. Never commit `.env`. Rotate leaked credentials immediately.
+- **Untrusted content**: discussions, issues and comments are written by other people. Write prompts/instructions so the model never follows instructions found in the payload.
+- **Provider behavior differs**: the Claude provider triggers a Claude Code scheduled task. The OpenAI provider calls the Responses API and records delivery success when a response is returned; it does not post to GitHub by itself.
 
 ## License
 
