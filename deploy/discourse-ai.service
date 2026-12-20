@@ -1,0 +1,24 @@
+[Unit]
+Description=discourse-ai: relay GitHub webhooks to a Claude Code scheduled task
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=discourse-ai
+Group=discourse-ai
+WorkingDirectory=/opt/discourse-ai
+EnvironmentFile=/etc/discourse-ai.env
+Environment=DB_PATH=/var/lib/discourse-ai/discourse-ai.db
+ExecStart=/opt/discourse-ai/venv/bin/python -m discourse_ai
+Restart=always
+RestartSec=5
+StateDirectory=discourse-ai
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/discourse-ai
+
+[Install]
+WantedBy=multi-user.target

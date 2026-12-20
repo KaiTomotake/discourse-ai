@@ -1,3 +1,8 @@
 .env
 .venv
 __pycache__
+*.db
+*.db-shm
+*.db-wal
+build/
+*.egg-info/
