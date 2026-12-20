@@ -61,9 +61,9 @@ def _get_int(env: collections.abc.Mapping[str, str], name: str, default: int, mi
     try:
         value = int(raw)
     except ValueError as exc:
-        raise ConfigError(f"{name}は整数で指定してください: {raw!r}") from exc
+        raise ConfigError(f"{name} must be an integer: {raw!r}") from exc
     if value < minimum:
-        raise ConfigError(f"{name}は{minimum}以上にしてください: {value}")
+        raise ConfigError(f"{name} must be at least {minimum}: {value}")
     return value
 
 def _get_float(env: collections.abc.Mapping[str, str], name: str, default: float) -> float:
@@ -73,9 +73,9 @@ def _get_float(env: collections.abc.Mapping[str, str], name: str, default: float
     try:
         value = float(raw)
     except ValueError as exc:
-        raise ConfigError(f"{name}は数値で指定してください: {raw!r}") from exc
+        raise ConfigError(f"{name} must be a number: {raw!r}") from exc
     if value <= 0:
-        raise ConfigError(f"{name}は0より大きくしてください: {value}")
+        raise ConfigError(f"{name} must be greater than 0: {value}")
     return value
 
 def _get_bool(env: collections.abc.Mapping[str, str], name: str, default: bool) -> bool:
@@ -87,7 +87,7 @@ def _get_bool(env: collections.abc.Mapping[str, str], name: str, default: bool) 
         return True
     if value in ("0", "false", "no", "off"):
         return False
-    raise ConfigError(f"{name}はtrue / falseで指定してください: {raw!r}")
+    raise ConfigError(f"{name} must be true or false: {raw!r}")
 
 def _read_secret(env: collections.abc.Mapping[str, str], name: str) -> str | None:
     file_path = env.get(f"{name}_FILE")
@@ -96,7 +96,7 @@ def _read_secret(env: collections.abc.Mapping[str, str], name: str) -> str | Non
             with open(file_path, encoding="utf-8") as f:
                 return f.read().strip()
         except OSError as exc:
-            raise ConfigError(f"{name}_FILEを読めません: {file_path}: {exc}") from exc
+            raise ConfigError(f"Cannot read {name}_FILE: {file_path}: {exc}") from exc
     value = env.get(name)
     return value.strip() if value else None
 
@@ -118,18 +118,18 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
         base = (env.get("ANTHROPIC_API_BASE") or DEFAULT_API_BASE).rstrip("/")
         fire_url = f"{base}/v1/claude_code/routines/{routine_id}/fire"
     if not fire_url:
-        missing.append("ROUTINE_FIRE_URL（またはROUTINE_ID）")
+        missing.append("ROUTINE_FIRE_URL (or ROUTINE_ID)")
 
     if missing:
-        raise ConfigError("必須の環境変数がありません: " + ", ".join(missing))
+        raise ConfigError("Missing required environment variables: " + ", ".join(missing))
 
     parsed = urllib.parse.urlparse(fire_url)
     if parsed.scheme != "https" or not parsed.netloc or not parsed.path.endswith("/fire"):
-        raise ConfigError(f"ROUTINE_FIRE_URLはhttps://…/fireの形にしてください: {fire_url!r}")
+        raise ConfigError(f"ROUTINE_FIRE_URL must look like https://.../fire: {fire_url!r}")
 
     path = (env.get("WEBHOOK_PATH") or "/webhook").strip()
     if not path.startswith("/"):
-        raise ConfigError(f"WEBHOOK_PATHは/で始めてください: {path!r}")
+        raise ConfigError(f"WEBHOOK_PATH must start with /: {path!r}")
 
     events_raw = (env.get("ALLOWED_EVENTS") or "").strip()
     allowed = None
@@ -138,15 +138,15 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
 
     max_text = _get_int(env, "MAX_TEXT_CHARS", API_TEXT_LIMIT, minimum=1000)
     if max_text > API_TEXT_LIMIT:
-        raise ConfigError(f"MAX_TEXT_CHARSは{API_TEXT_LIMIT}以下にしてください: {max_text}")
+        raise ConfigError(f"MAX_TEXT_CHARS must be at most {API_TEXT_LIMIT}: {max_text}")
 
     tls_cert_file = (env.get("TLS_CERT_FILE") or "").strip() or None
     tls_key_file = (env.get("TLS_KEY_FILE") or "").strip() or None
     if (tls_cert_file is None) != (tls_key_file is None):
-        raise ConfigError("TLS_CERT_FILEとTLS_KEY_FILEは両方とも指定してください")
+        raise ConfigError("Set both TLS_CERT_FILE and TLS_KEY_FILE")
     for name, value in (("TLS_CERT_FILE", tls_cert_file), ("TLS_KEY_FILE", tls_key_file)):
         if value is not None and not os.path.isfile(value):
-            raise ConfigError(f"{name}のファイルが見つかりません: {value}")
+            raise ConfigError(f"{name} file not found: {value}")
 
     return Config(
         webhook_secret=secret.encode("utf-8"),

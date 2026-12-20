@@ -2,7 +2,7 @@ import collections.abc
 import json
 import typing
 
-TRUNCATION_NOTE = "\n…（上限を超えたため以降を省略しました）"
+TRUNCATION_NOTE = "\n... (truncated to fit the length limit)"
 MAX_COMMITS = 20
 MAX_BODY_CHARS = 2000
 METADATA_NOTE = "Content is not included. Fetch it from GitHub if needed."
@@ -64,7 +64,7 @@ def _summ_push(p: dict) -> list[str]:
             author = _g(c, "author", "username") or _g(c, "author", "name", default="")
             lines.append(f"  - {sha} {_first_line(_g(c, 'message'))} ({author})")
         if len(commits) > MAX_COMMITS:
-            lines.append(f"  - …ほか{len(commits) - MAX_COMMITS}件")
+            lines.append(f"  - ... and {len(commits) - MAX_COMMITS} more")
     return lines
 
 def _summ_pull_request(p: dict) -> list[str]:
@@ -227,7 +227,7 @@ def build_text(
         try:
             summary = summarizer(p)
         except Exception as exc:
-            summary = [f"(要約に失敗しました: {type(exc).__name__})"]
+            summary = [f"(failed to summarize: {type(exc).__name__})"]
 
     text = "\n".join(header)
     if summary:

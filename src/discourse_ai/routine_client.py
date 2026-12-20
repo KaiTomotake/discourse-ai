@@ -84,10 +84,10 @@ class RoutineClient:
             resp = self._session.post(self._fire_url, json={"text": text}, timeout=self._timeout)
         except (requests.ConnectionError, requests.Timeout) as exc:
             if _was_not_sent(exc):
-                return FireResult(RETRY, error=f"接続エラー: {type(exc).__name__}: {exc}")
-            return FireResult(UNCERTAIN, error=f"送信後に応答を受け取れませんでした: {type(exc).__name__}: {exc}")
+                return FireResult(RETRY, error=f"Connection error: {type(exc).__name__}: {exc}")
+            return FireResult(UNCERTAIN, error=f"No response after sending: {type(exc).__name__}: {exc}")
         except requests.RequestException as exc:
-            return FireResult(FATAL, error=f"リクエストエラー: {type(exc).__name__}: {exc}")
+            return FireResult(FATAL, error=f"Request error: {type(exc).__name__}: {exc}")
 
         status = resp.status_code
         if 200 <= status < 300:

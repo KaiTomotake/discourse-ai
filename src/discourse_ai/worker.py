@@ -68,16 +68,17 @@ class RelayWorker:
         if result.outcome == OK:
             self._store.mark_sent(delivery.delivery_id, attempts, result.session_id,
                                   result.session_url, now=self._clock())
-            log.info("送信しました delivery=%s event=%s session=%s",
+            log.info("Sent delivery=%s event=%s session=%s",
                      delivery.delivery_id, delivery.event, result.session_url or result.session_id)
         elif result.outcome == UNCERTAIN and not self._retry_uncertain:
             self._store.mark_uncertain(delivery.delivery_id, attempts, result.error or "", now=self._clock())
-            log.error("送信できたか確認できないため、二重送信を避けて再試行しません。"
-                      "GitHubのRecent Deliveriesから再配信すると送り直せます delivery=%s event=%s error=%s",
+            log.error("Could not confirm whether the request was sent; not retrying to avoid a duplicate. "
+                      "Redeliver it from GitHub's Recent Deliveries to send it again "
+                      "delivery=%s event=%s error=%s",
                       delivery.delivery_id, delivery.event, result.error)
         elif result.outcome == FATAL or attempts >= self._max_attempts:
             self._store.mark_failed(delivery.delivery_id, attempts, result.error or "", now=self._clock())
-            log.error("送信をあきらめました。GitHubのRecent Deliveriesから再配信すると送り直せます "
+            log.error("Gave up sending. Redeliver it from GitHub's Recent Deliveries to send it again "
                       "delivery=%s event=%s attempts=%d error=%s",
                       delivery.delivery_id, delivery.event, attempts, result.error)
         else:
@@ -86,7 +87,7 @@ class RelayWorker:
                 wait = max(wait, result.retry_after)
             self._store.mark_retry(delivery.delivery_id, attempts, self._clock() + wait,
                                    result.error or "", now=self._clock())
-            log.warning("再試行します delivery=%s attempts=%d wait=%.0fs error=%s",
+            log.warning("Retrying delivery=%s attempts=%d wait=%.0fs error=%s",
                         delivery.delivery_id, attempts, wait, result.error)
         return delivery
 
@@ -96,10 +97,10 @@ class RelayWorker:
             self._last_prune = now
             removed = self._store.prune(self._retention, now=now)
             if removed:
-                log.info("古い記録を%d件削除しました", removed)
+                log.info("Pruned %d old records", removed)
 
     def _run(self) -> None:
-        log.info("ワーカーを開始しました")
+        log.info("Worker started")
         while not self._stop.is_set():
             try:
                 self._maybe_prune()
@@ -108,8 +109,8 @@ class RelayWorker:
                 wait = self._store.seconds_until_next(self._clock())
                 wait = IDLE_WAIT if wait is None else min(wait, IDLE_WAIT)
             except Exception:
-                log.exception("ワーカーで想定外のエラーが起きました")
+                log.exception("Unexpected error in the worker")
                 wait = 5.0
             self._wake.wait(wait)
             self._wake.clear()
-        log.info("ワーカーを停止しました")
+        log.info("Worker stopped")

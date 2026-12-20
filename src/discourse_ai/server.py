@@ -60,13 +60,13 @@ async def receive_webhook(request: Request) -> JSONResponse:
 
     length_header = request.headers.get("Content-Length")
     if length_header is None:
-        return json_response(411, {"error": "Content-Lengthが必要です"})
+        return json_response(411, {"error": "Content-Length is required"})
     try:
         length = int(length_header)
     except ValueError:
-        return json_response(400, {"error": "Content-Lengthが不正です"})
+        return json_response(400, {"error": "invalid Content-Length"})
     if length < 0 or length > config.max_body_bytes:
-        return json_response(413, {"error": "本文が大きすぎます"})
+        return json_response(413, {"error": "body too large"})
 
     body = await request.body()
     client_host = request.client.host if request.client else "-"
@@ -78,38 +78,38 @@ def handle_delivery(state: State, headers: Headers, body: bytes, client_host: st
     worker: RelayWorker = state.worker
 
     if not verify_signature(config.webhook_secret, body, headers.get("X-Hub-Signature-256")):
-        log.warning("署名が一致しないリクエストを拒否しました from=%s", client_host)
-        return json_response(401, {"error": "署名が一致しません"})
+        log.warning("Rejected a request with an invalid signature from=%s", client_host)
+        return json_response(401, {"error": "invalid signature"})
 
     event = (headers.get("X-GitHub-Event") or "").strip()
     delivery_id = (headers.get("X-GitHub-Delivery") or "").strip()
     if not event or not delivery_id:
-        return json_response(400, {"error": "X-GitHub-EventとX-GitHub-Deliveryが必要です"})
+        return json_response(400, {"error": "X-GitHub-Event and X-GitHub-Delivery are required"})
 
     if event == "ping":
-        log.info("pingを受け取りました delivery=%s", delivery_id)
+        log.info("Received ping delivery=%s", delivery_id)
         return json_response(200, {"ok": True, "pong": True})
 
     if config.allowed_events is not None and event not in config.allowed_events:
-        log.info("対象外のイベントを無視しました event=%s delivery=%s", event, delivery_id)
+        log.info("Ignored an event not in ALLOWED_EVENTS event=%s delivery=%s", event, delivery_id)
         return json_response(202, {"ok": True, "ignored": True, "event": event})
 
     try:
         payload = parse_payload(body, headers.get("Content-Type", ""))
     except ValueError as exc:
-        return json_response(400, {"error": f"payloadを読めません: {exc}"})
+        return json_response(400, {"error": f"cannot read payload: {exc}"})
 
     if is_ignored_sender(event, payload, config.ignored_senders):
-        log.info("無視するアカウントによるイベントを無視しました event=%s delivery=%s", event, delivery_id)
+        log.info("Ignored an event from an ignored sender event=%s delivery=%s", event, delivery_id)
         return json_response(202, {"ok": True, "ignored": True, "event": event})
 
     text = build_text(event, delivery_id, payload, include_payload=config.include_payload,
                       metadata_only=config.metadata_only, limit=config.max_text_chars)
     if store.add(delivery_id, event, text):
         worker.notify()
-        log.info("受け付けました event=%s delivery=%s chars=%d", event, delivery_id, len(text))
+        log.info("Queued event=%s delivery=%s chars=%d", event, delivery_id, len(text))
         return json_response(202, {"ok": True, "queued": True, "delivery": delivery_id})
-    log.info("重複した配信を無視しました event=%s delivery=%s", event, delivery_id)
+    log.info("Ignored a duplicate delivery event=%s delivery=%s", event, delivery_id)
     return json_response(200, {"ok": True, "duplicate": True, "delivery": delivery_id})
 
 def is_ignored_sender(event: str, payload: typing.Any, ignored: frozenset[str]) -> bool:
@@ -129,13 +129,13 @@ def parse_payload(body: bytes, content_type: str) -> typing.Any:
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ValueError("UTF-8ではありません") from exc
+        raise ValueError("not UTF-8") from exc
     if ctype == "application/x-www-form-urlencoded":
         values = urllib.parse.parse_qs(text).get("payload")
         if not values:
-            raise ValueError("payloadフィールドがありません")
+            raise ValueError("missing payload field")
         text = values[0]
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
-        raise ValueError("JSONではありません") from exc
+        raise ValueError("not JSON") from exc

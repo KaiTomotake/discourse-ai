@@ -12,9 +12,9 @@ def read_env_file(path: str) -> dict[str, str]:
     try:
         values = dotenv.dotenv_values(path, encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise EnvFileError(f"{path}をUTF-8として読めません") from exc
+        raise EnvFileError(f"Cannot read {path} as UTF-8") from exc
     except OSError as exc:
-        raise EnvFileError(f"{path}を読めません: {exc}") from exc
+        raise EnvFileError(f"Cannot read {path}: {exc}") from exc
     return {k: v for k, v in values.items() if v is not None}
 
 def build_environment(
@@ -27,7 +27,7 @@ def build_environment(
 
     if not os.path.isfile(path):
         if explicit:
-            raise EnvFileError(f".envファイルが見つかりません: {path}")
+            raise EnvFileError(f".env file not found: {path}")
         return dict(environ), None
 
     merged = read_env_file(path)
