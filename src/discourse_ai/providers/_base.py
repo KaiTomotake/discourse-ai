@@ -24,6 +24,7 @@ class FireResult:
     session_url: str | None = None
     retry_after: float | None = None
     error: str | None = None
+    response_text: str | None = None
 
 
 def parse_retry_after(value: str | None, now: datetime.datetime | None = None) -> float | None:

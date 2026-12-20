@@ -103,7 +103,7 @@ class OpenAIProvider(ProviderBase):
             if not output:
                 return FireResult(FATAL, status=status, session_id=response_id,
                                   error="OpenAI response contained no output text")
-            return FireResult(OK, status=status, session_id=response_id)
+            return FireResult(OK, status=status, session_id=response_id, response_text=output)
 
         message = f"HTTP {status} {_error_message(resp)}"
         if status in RETRYABLE_STATUSES:

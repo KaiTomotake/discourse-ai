@@ -23,6 +23,9 @@ class Config:
     openai_model: str = DEFAULT_OPENAI_MODEL
     openai_api_base: str = DEFAULT_OPENAI_API_BASE
     openai_system_prompt: str = ""
+    github_token: str = dataclasses.field(default="", repr=False)
+    github_api_base: str = "https://api.github.com"
+    post_replies: bool = False
     host: str = "0.0.0.0"
     port: int = 8080
     webhook_path: str = "/webhook"
@@ -125,6 +128,9 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
     openai_model = (env.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL
     openai_api_base = (env.get("OPENAI_API_BASE") or DEFAULT_OPENAI_API_BASE).strip().rstrip("/")
     openai_system_prompt = (env.get("OPENAI_SYSTEM_PROMPT") or "").strip()
+    github_token = _read_secret(env, "GITHUB_TOKEN") or ""
+    github_api_base = (env.get("GITHUB_API_BASE") or "https://api.github.com").strip().rstrip("/")
+    post_replies = _get_bool(env, "POST_REPLIES", provider == "openai")
 
     if provider == "claude":
         routine_token = _read_secret(env, "ROUTINE_TOKEN") or ""
@@ -143,6 +149,13 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
         if not openai_api_key:
             missing.append("OPENAI_API_KEY")
 
+    explicit_post = env.get("POST_REPLIES")
+    if post_replies and not github_token:
+        missing.append("GITHUB_TOKEN (or disable POST_REPLIES)")
+    if explicit_post is not None and explicit_post.strip() != "" and not post_replies and provider == "openai":
+        # explicit disable is allowed
+        pass
+
     if missing:
         raise ConfigError("Missing required environment variables: " + ", ".join(missing))
 
@@ -154,6 +167,10 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
         parsed = urllib.parse.urlparse(openai_api_base)
         if parsed.scheme != "https" or not parsed.netloc:
             raise ConfigError(f"OPENAI_API_BASE must be an https URL: {openai_api_base!r}")
+
+    parsed = urllib.parse.urlparse(github_api_base)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ConfigError(f"GITHUB_API_BASE must be an https URL: {github_api_base!r}")
 
     path = (env.get("WEBHOOK_PATH") or "/webhook").strip()
     if not path.startswith("/"):
@@ -185,6 +202,9 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
         openai_model=openai_model,
         openai_api_base=openai_api_base,
         openai_system_prompt=openai_system_prompt,
+        github_token=github_token,
+        github_api_base=github_api_base,
+        post_replies=post_replies,
         host=(env.get("LISTEN_HOST") or "0.0.0.0").strip(),
         port=_get_int(env, "LISTEN_PORT", 8080),
         webhook_path=path,

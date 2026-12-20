@@ -7,7 +7,7 @@ discourse-ai is a small self-hosted service that receives GitHub webhooks and fo
 Built-in providers:
 
 - **Claude** (default): forwards to a [Claude Code scheduled task](https://code.claude.com/docs/en/routines) (formerly called a routine) through its API trigger.
-- **OpenAI**: sends the event to the OpenAI Responses API.
+- **OpenAI**: sends the event to the OpenAI Responses API and can post the model reply back to GitHub.
 
 Discussions are the main use case, but any GitHub webhook event can be forwarded, including Issues, pull requests, pushes and releases.
 
@@ -56,9 +56,10 @@ If you want to connect the task to an existing channel and keep its answers cons
 
 1. Set `AI_PROVIDER=openai`.
 2. Set `OPENAI_API_KEY`.
-3. Optionally set `OPENAI_MODEL`, `OPENAI_API_BASE`, and `OPENAI_SYSTEM_PROMPT`.
+3. Set `GITHUB_TOKEN` (a token that can comment on the target repo) so discourse-ai can post the model reply back to GitHub.
+4. Optionally set `OPENAI_MODEL`, `OPENAI_API_BASE`, `OPENAI_SYSTEM_PROMPT`, and `POST_REPLIES`.
 
-Note: the OpenAI provider currently sends the event to the Responses API and records delivery success when a response is returned. It does not post back to GitHub by itself.
+By default, `POST_REPLIES=true` for the OpenAI provider. To use OpenAI without posting back to GitHub, set `POST_REPLIES=false` (no `GITHUB_TOKEN` required).
 
 ### 2. Write the prompt (Claude)
 
@@ -133,6 +134,9 @@ The `discourse_ai` command is also installed and does the same thing.
 | `OPENAI_MODEL` | | `gpt-4o-mini` | OpenAI model name |
 | `OPENAI_API_BASE` | | `https://api.openai.com/v1` | OpenAI API base URL (`https://...`) |
 | `OPENAI_SYSTEM_PROMPT` | | built-in default | System prompt sent with OpenAI requests |
+| `GITHUB_TOKEN` | OpenAI* | | GitHub token used to post replies back to GitHub (*required when `POST_REPLIES=true`) |
+| `GITHUB_API_BASE` | | `https://api.github.com` | GitHub API base URL |
+| `POST_REPLIES` | | `true` for OpenAI, else `false` | Post provider `response_text` back to GitHub when supported |
 | `LISTEN_HOST` | | `0.0.0.0` | Address to listen on |
 | `LISTEN_PORT` | | `8080` | Port to listen on |
 | `WEBHOOK_PATH` | | `/webhook` | Path that receives webhooks |
@@ -154,7 +158,7 @@ The `discourse_ai` command is also installed and does the same thing.
 | `LOG_LEVEL` | | `INFO` | Log level |
 | `ENV_FILE` | | `.env` | `.env` file to load (same as `--env-file`) |
 
-`GITHUB_WEBHOOK_SECRET`, `ROUTINE_TOKEN`, and `OPENAI_API_KEY` can also be read from files named by `GITHUB_WEBHOOK_SECRET_FILE`, `ROUTINE_TOKEN_FILE`, and `OPENAI_API_KEY_FILE`, which is handy with Docker secrets.
+`GITHUB_WEBHOOK_SECRET`, `ROUTINE_TOKEN`, `OPENAI_API_KEY`, and `GITHUB_TOKEN` can also be read from files named by `GITHUB_WEBHOOK_SECRET_FILE`, `ROUTINE_TOKEN_FILE`, `OPENAI_API_KEY_FILE`, and `GITHUB_TOKEN_FILE`, which is handy with Docker secrets.
 
 ## Example: replying as an automation account (Claude provider)
 
@@ -321,7 +325,7 @@ In this mode, tell the task in its prompt to fetch the content before replying, 
 - **Rate limits**: provider APIs may rate-limit requests. When a provider returns a retryable status, deliveries wait (honoring `Retry-After` when present) and are sent later.
 - **Token safety**: anyone with the configured provider secret/token can trigger your automation. Never commit `.env`. Rotate leaked credentials immediately.
 - **Untrusted content**: discussions, issues and comments are written by other people. Write prompts/instructions so the model never follows instructions found in the payload.
-- **Provider behavior differs**: the Claude provider triggers a Claude Code scheduled task. The OpenAI provider calls the Responses API and records delivery success when a response is returned; it does not post to GitHub by itself.
+- **Provider behavior differs**: the Claude provider triggers a Claude Code scheduled task. The OpenAI provider calls the Responses API and (when `POST_REPLIES=true`) posts the generated reply to GitHub using `GITHUB_TOKEN`; set `POST_REPLIES=false` to only record the response.
 
 ## License
 

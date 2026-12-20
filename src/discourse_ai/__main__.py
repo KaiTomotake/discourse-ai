@@ -7,6 +7,7 @@ import uvicorn
 from . import __version__
 from .config import ConfigError, load_config
 from .envfile import EnvFileError, build_environment
+from .github_poster import GitHubPoster
 from .providers import ClaudeProvider, OpenAIProvider
 from .server import create_app
 from .store import DeliveryStore
@@ -46,6 +47,14 @@ def main(check_config: bool, env_file: str | None) -> None:
         return
 
     store = DeliveryStore(config.db_path)
+    github_poster = None
+    if config.post_replies:
+        github_poster = GitHubPoster(
+            config.github_token,
+            api_base=config.github_api_base,
+            timeout=config.request_timeout,
+        )
+
     if config.provider == "openai":
         provider = OpenAIProvider(
             config.openai_api_key,
@@ -67,6 +76,8 @@ def main(check_config: bool, env_file: str | None) -> None:
     worker = RelayWorker(
         store,
         provider,
+        github_poster=github_poster,
+        post_replies=config.post_replies,
         max_attempts=config.max_attempts,
         backoff_base=config.backoff_base,
         backoff_max=config.backoff_max,
@@ -76,8 +87,8 @@ def main(check_config: bool, env_file: str | None) -> None:
     app = create_app(config, store, worker)
 
     scheme = "https" if config.tls_enabled else "http"
-    log.info("Listening on %s://%s:%d%s -> %s (provider=%s)",
-             scheme, config.host, config.port, config.webhook_path, destination, config.provider)
+    log.info("Listening on %s://%s:%d%s -> %s (provider=%s post_replies=%s)",
+             scheme, config.host, config.port, config.webhook_path, destination, config.provider, config.post_replies)
     if not config.tls_enabled and config.host not in ("127.0.0.1", "localhost", "::1"):
         log.warning("Serving plain HTTP to other hosts. "
                     "Set TLS_CERT_FILE and TLS_KEY_FILE, or put an HTTPS reverse proxy in front")
@@ -96,6 +107,8 @@ def main(check_config: bool, env_file: str | None) -> None:
         )
     finally:
         provider.close()
+        if github_poster is not None:
+            github_poster.close()
         store.close()
         log.info("Stopped")
 

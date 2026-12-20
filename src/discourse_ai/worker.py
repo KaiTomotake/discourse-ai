@@ -1,9 +1,11 @@
 import collections.abc
+import json
 import logging
 import threading
 import time
 
-from .providers import FATAL, OK, UNCERTAIN, FireResult, Provider
+from .github_poster import GitHubPoster
+from .providers import FATAL, OK, RETRY, UNCERTAIN, FireResult, Provider
 from .store import Delivery, DeliveryStore
 
 log = logging.getLogger(__name__)
@@ -18,6 +20,8 @@ class RelayWorker:
         store: DeliveryStore,
         client: Provider,
         *,
+        github_poster: GitHubPoster | None = None,
+        post_replies: bool = False,
         max_attempts: int = 8,
         backoff_base: float = 5.0,
         backoff_max: float = 900.0,
@@ -27,6 +31,8 @@ class RelayWorker:
     ):
         self._store = store
         self._client = client
+        self._github_poster = github_poster
+        self._post_replies = post_replies
         self._max_attempts = max_attempts
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
@@ -60,13 +66,40 @@ class RelayWorker:
         if delivery is None:
             return None
         attempts = delivery.attempts + 1
-        result = self._client.fire(delivery.text)
+
+        if delivery.response_text and self._post_replies:
+            result = FireResult(OK, response_text=delivery.response_text)
+        else:
+            result = self._client.fire(delivery.text)
 
         if result.outcome == OK:
-            self._store.mark_sent(delivery.delivery_id, attempts, result.session_id,
-                                  result.session_url, now=self._clock())
-            log.info("Sent delivery=%s event=%s session=%s",
-                     delivery.delivery_id, delivery.event, result.session_url or result.session_id)
+            post_result = self._maybe_post_reply(delivery, result)
+            if post_result is None or post_result.outcome == OK:
+                session_url = (post_result.session_url if post_result else None) or result.session_url
+                session_id = (post_result.session_id if post_result else None) or result.session_id
+                self._store.mark_sent(delivery.delivery_id, attempts, session_id,
+                                      session_url, response_text=result.response_text, now=self._clock())
+                log.info("Sent delivery=%s event=%s session=%s", delivery.delivery_id, delivery.event,
+                         session_url or session_id)
+            elif post_result.outcome == UNCERTAIN and not self._retry_uncertain:
+                self._store.mark_uncertain(delivery.delivery_id, attempts, post_result.error or "post uncertain",
+                                           response_text=result.response_text, now=self._clock())
+                log.error("Provider responded but GitHub post result is uncertain; not retrying. "
+                          "delivery=%s event=%s error=%s", delivery.delivery_id, delivery.event, post_result.error)
+            elif post_result.outcome == FATAL or attempts >= self._max_attempts:
+                self._store.mark_failed(delivery.delivery_id, attempts, post_result.error or "post failed",
+                                        response_text=result.response_text, now=self._clock())
+                log.error("Provider responded but GitHub post failed; giving up delivery=%s event=%s attempts=%d error=%s",
+                          delivery.delivery_id, delivery.event, attempts, post_result.error)
+            else:
+                wait = self.backoff(attempts)
+                if post_result.retry_after is not None:
+                    wait = max(wait, post_result.retry_after)
+                self._store.mark_retry(delivery.delivery_id, attempts, self._clock() + wait,
+                                       post_result.error or "post retry", response_text=result.response_text,
+                                       now=self._clock())
+                log.warning("Provider responded but GitHub post failed; retrying delivery=%s attempts=%d wait=%.0fs error=%s",
+                            delivery.delivery_id, attempts, wait, post_result.error)
         elif result.outcome == UNCERTAIN and not self._retry_uncertain:
             self._store.mark_uncertain(delivery.delivery_id, attempts, result.error or "", now=self._clock())
             log.error("Could not confirm whether the request was sent; not retrying to avoid a duplicate. "
@@ -111,3 +144,20 @@ class RelayWorker:
             self._wake.wait(wait)
             self._wake.clear()
         log.info("Worker stopped")
+
+    def _maybe_post_reply(self, delivery: Delivery, result: FireResult) -> FireResult | None:
+        if not self._post_replies:
+            return None
+        if not result.response_text:
+            return None
+        if self._github_poster is None:
+            return FireResult(FATAL, error="POST_REPLIES is enabled but GitHub poster is not configured")
+        payload = None
+        if delivery.payload_json:
+            try:
+                payload = json.loads(delivery.payload_json)
+            except json.JSONDecodeError:
+                return FireResult(FATAL, error="Stored payload_json is invalid")
+        if not isinstance(payload, dict):
+            return FireResult(FATAL, error="No stored payload available for GitHub posting")
+        return self._github_poster.post_comment(event=delivery.event, payload=payload, body=result.response_text)
