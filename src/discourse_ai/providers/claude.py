@@ -1,15 +1,6 @@
 import requests
-import urllib3.exceptions
 
-from .. import __version__
-from ._base import FATAL, OK, RETRY, UNCERTAIN, FireResult, ProviderBase, parse_retry_after
-
-
-def _was_not_sent(exc: requests.RequestException) -> bool:
-    if isinstance(exc, requests.ConnectTimeout):
-        return True
-    cause = exc.args[0] if exc.args else None
-    return isinstance(cause, (urllib3.exceptions.MaxRetryError, urllib3.exceptions.ClosedPoolError))
+from ._base import FATAL, OK, RETRY, RETRYABLE_STATUSES, FireResult, ProviderBase, parse_retry_after
 
 
 def _error_message(resp: requests.Response) -> str:
@@ -31,30 +22,19 @@ class ClaudeProvider(ProviderBase):
         timeout: float = 30.0,
         session: requests.Session | None = None,
     ):
-        self._fire_url = fire_url
-        self._timeout = timeout
-        self._session = session or requests.Session()
-        self._session.headers.update({
+        headers = {
             "Authorization": f"Bearer {token}",
             "anthropic-version": anthropic_version,
-            "Accept": "application/json",
-            "User-Agent": f"discourse-ai/{__version__}",
-        })
+        }
         if anthropic_beta:
-            self._session.headers["anthropic-beta"] = anthropic_beta
-
-    def close(self) -> None:
-        self._session.close()
+            headers["anthropic-beta"] = anthropic_beta
+        super().__init__(timeout=timeout, session=session, headers=headers)
+        self._fire_url = fire_url
 
     def fire(self, text: str) -> FireResult:
-        try:
-            resp = self._session.post(self._fire_url, json={"text": text}, timeout=self._timeout)
-        except (requests.ConnectionError, requests.Timeout) as exc:
-            if _was_not_sent(exc):
-                return FireResult(RETRY, error=f"Connection error: {type(exc).__name__}: {exc}")
-            return FireResult(UNCERTAIN, error=f"No response after sending: {type(exc).__name__}: {exc}")
-        except requests.RequestException as exc:
-            return FireResult(FATAL, error=f"Request error: {type(exc).__name__}: {exc}")
+        resp = self._post_json(self._fire_url, {"text": text})
+        if isinstance(resp, FireResult):
+            return resp
 
         status = resp.status_code
         if 200 <= status < 300:
@@ -72,7 +52,7 @@ class ClaudeProvider(ProviderBase):
             )
 
         message = f"HTTP {status} {_error_message(resp)}"
-        if status in {408, 429, 500, 502, 503, 504, 529}:
+        if status in RETRYABLE_STATUSES:
             return FireResult(RETRY, status=status, error=message,
                               retry_after=parse_retry_after(resp.headers.get("Retry-After")))
         return FireResult(FATAL, status=status, error=message)
