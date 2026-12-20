@@ -105,7 +105,8 @@ def handle_delivery(state: State, headers: Headers, body: bytes, client_host: st
 
     text = build_text(event, delivery_id, payload, include_payload=config.include_payload,
                       metadata_only=config.metadata_only, limit=config.max_text_chars)
-    if store.add(delivery_id, event, text):
+    payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True) if isinstance(payload, dict) else None
+    if store.add(delivery_id, event, text, payload_json=payload_json):
         worker.notify()
         log.info("Queued event=%s delivery=%s chars=%d", event, delivery_id, len(text))
         return json_response(202, {"ok": True, "queued": True, "delivery": delivery_id})

@@ -6,6 +6,8 @@ import urllib.parse
 DEFAULT_API_BASE = "https://api.anthropic.com"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_BETA = "experimental-cc-routine-2026-04-01"
+DEFAULT_OPENAI_API_BASE = "https://api.openai.com/v1"
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 API_TEXT_LIMIT = 65_536
 
 class ConfigError(ValueError):
@@ -13,9 +15,17 @@ class ConfigError(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class Config:
+    provider: str
     webhook_secret: bytes
-    fire_url: str
-    routine_token: str = dataclasses.field(repr=False)
+    fire_url: str = ""
+    routine_token: str = dataclasses.field(default="", repr=False)
+    openai_api_key: str = dataclasses.field(default="", repr=False)
+    openai_model: str = DEFAULT_OPENAI_MODEL
+    openai_api_base: str = DEFAULT_OPENAI_API_BASE
+    openai_system_prompt: str = ""
+    github_token: str = dataclasses.field(default="", repr=False)
+    github_api_base: str = "https://api.github.com"
+    post_replies: bool = False
     host: str = "0.0.0.0"
     port: int = 8080
     webhook_path: str = "/webhook"
@@ -45,8 +55,8 @@ class Config:
 
     def __repr__(self) -> str:
         return (
-            f"Config(fire_url={self.fire_url!r}, host={self.host!r}, port={self.port}, "
-            f"webhook_path={self.webhook_path!r}, db_path={self.db_path!r}, "
+            f"Config(provider={self.provider!r}, fire_url={self.fire_url!r}, openai_model={self.openai_model!r}, "
+            f"host={self.host!r}, port={self.port}, webhook_path={self.webhook_path!r}, db_path={self.db_path!r}, "
             f"allowed_events={sorted(self.allowed_events) if self.allowed_events else None}, "
             f"include_payload={self.include_payload}, metadata_only={self.metadata_only}, max_attempts={self.max_attempts}, "
             f"retry_uncertain={self.retry_uncertain}, tls={self.tls_enabled}, "
@@ -104,28 +114,63 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
     env = os.environ if env is None else env
     missing: list[str] = []
 
+    provider = (env.get("AI_PROVIDER") or "claude").strip().lower()
+    if provider not in ("claude", "openai"):
+        raise ConfigError(f"AI_PROVIDER must be 'claude' or 'openai': {provider!r}")
+
     secret = _read_secret(env, "GITHUB_WEBHOOK_SECRET")
     if not secret:
         missing.append("GITHUB_WEBHOOK_SECRET")
 
-    token = _read_secret(env, "ROUTINE_TOKEN")
-    if not token:
-        missing.append("ROUTINE_TOKEN")
+    routine_token = ""
+    fire_url = ""
+    openai_api_key = ""
+    openai_model = (env.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL
+    openai_api_base = (env.get("OPENAI_API_BASE") or DEFAULT_OPENAI_API_BASE).strip().rstrip("/")
+    openai_system_prompt = (env.get("OPENAI_SYSTEM_PROMPT") or "").strip()
+    github_token = _read_secret(env, "GITHUB_TOKEN") or ""
+    github_api_base = (env.get("GITHUB_API_BASE") or "https://api.github.com").strip().rstrip("/")
+    post_replies = _get_bool(env, "POST_REPLIES", provider == "openai")
 
-    fire_url = (env.get("ROUTINE_FIRE_URL") or "").strip()
-    routine_id = (env.get("ROUTINE_ID") or "").strip()
-    if not fire_url and routine_id:
-        base = (env.get("ANTHROPIC_API_BASE") or DEFAULT_API_BASE).rstrip("/")
-        fire_url = f"{base}/v1/claude_code/routines/{routine_id}/fire"
-    if not fire_url:
-        missing.append("ROUTINE_FIRE_URL (or ROUTINE_ID)")
+    if provider == "claude":
+        routine_token = _read_secret(env, "ROUTINE_TOKEN") or ""
+        if not routine_token:
+            missing.append("ROUTINE_TOKEN")
+
+        fire_url = (env.get("ROUTINE_FIRE_URL") or "").strip()
+        routine_id = (env.get("ROUTINE_ID") or "").strip()
+        if not fire_url and routine_id:
+            base = (env.get("ANTHROPIC_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+            fire_url = f"{base}/v1/claude_code/routines/{routine_id}/fire"
+        if not fire_url:
+            missing.append("ROUTINE_FIRE_URL (or ROUTINE_ID)")
+    else:
+        openai_api_key = _read_secret(env, "OPENAI_API_KEY") or ""
+        if not openai_api_key:
+            missing.append("OPENAI_API_KEY")
+
+    explicit_post = env.get("POST_REPLIES")
+    if post_replies and not github_token:
+        missing.append("GITHUB_TOKEN (or disable POST_REPLIES)")
+    if explicit_post is not None and explicit_post.strip() != "" and not post_replies and provider == "openai":
+        # explicit disable is allowed
+        pass
 
     if missing:
         raise ConfigError("Missing required environment variables: " + ", ".join(missing))
 
-    parsed = urllib.parse.urlparse(fire_url)
-    if parsed.scheme != "https" or not parsed.netloc or not parsed.path.endswith("/fire"):
-        raise ConfigError(f"ROUTINE_FIRE_URL must look like https://.../fire: {fire_url!r}")
+    if provider == "claude":
+        parsed = urllib.parse.urlparse(fire_url)
+        if parsed.scheme != "https" or not parsed.netloc or not parsed.path.endswith("/fire"):
+            raise ConfigError(f"ROUTINE_FIRE_URL must look like https://.../fire: {fire_url!r}")
+    else:
+        parsed = urllib.parse.urlparse(openai_api_base)
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise ConfigError(f"OPENAI_API_BASE must be an https URL: {openai_api_base!r}")
+
+    parsed = urllib.parse.urlparse(github_api_base)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ConfigError(f"GITHUB_API_BASE must be an https URL: {github_api_base!r}")
 
     path = (env.get("WEBHOOK_PATH") or "/webhook").strip()
     if not path.startswith("/"):
@@ -149,9 +194,17 @@ def load_config(env: collections.abc.Mapping[str, str] | None = None) -> Config:
             raise ConfigError(f"{name} file not found: {value}")
 
     return Config(
+        provider=provider,
         webhook_secret=secret.encode("utf-8"),
         fire_url=fire_url,
-        routine_token=token,
+        routine_token=routine_token,
+        openai_api_key=openai_api_key,
+        openai_model=openai_model,
+        openai_api_base=openai_api_base,
+        openai_system_prompt=openai_system_prompt,
+        github_token=github_token,
+        github_api_base=github_api_base,
+        post_replies=post_replies,
         host=(env.get("LISTEN_HOST") or "0.0.0.0").strip(),
         port=_get_int(env, "LISTEN_PORT", 8080),
         webhook_path=path,
