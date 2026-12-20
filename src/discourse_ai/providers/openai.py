@@ -79,13 +79,29 @@ class OpenAIProvider(ProviderBase):
             try:
                 data = resp.json()
             except ValueError:
-                data = {}
+                return FireResult(FATAL, status=status, error="OpenAI returned invalid JSON")
             if not isinstance(data, dict):
-                data = {}
+                return FireResult(FATAL, status=status, error="OpenAI returned unexpected response shape")
+
             response_id = data.get("id") if isinstance(data.get("id"), str) else None
+            response_status = data.get("status")
+            if response_status == "failed":
+                err = data.get("error")
+                message = err.get("message") if isinstance(err, dict) else err
+                return FireResult(FATAL, status=status, session_id=response_id,
+                                  error=f"OpenAI response failed: {message or 'unknown error'}")
+            if response_status == "incomplete":
+                details = data.get("incomplete_details")
+                reason = details.get("reason") if isinstance(details, dict) else None
+                return FireResult(FATAL, status=status, session_id=response_id,
+                                  error=f"OpenAI response incomplete: {reason or 'unknown reason'}")
+            if response_status not in (None, "completed"):
+                return FireResult(FATAL, status=status, session_id=response_id,
+                                  error=f"OpenAI response status: {response_status!r}")
+
             output = _extract_output_text(data)
             if not output:
-                return FireResult(RETRY, status=status, session_id=response_id,
+                return FireResult(FATAL, status=status, session_id=response_id,
                                   error="OpenAI response contained no output text")
             return FireResult(OK, status=status, session_id=response_id)
 
